@@ -10,6 +10,17 @@ export default function TrainingPage() {
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'empresa' | 'algorithmics'>('empresa');
 
+  // Modal and Form State
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [selectedCourse, setSelectedCourse] = useState<TrainingCourse | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSuccess, setIsSuccess] = useState(false);
+  const [formData, setFormData] = useState({
+    name: '',
+    email: '',
+    message: ''
+  });
+
   useEffect(() => {
     const fetchCourses = async () => {
       try {
@@ -26,6 +37,71 @@ export default function TrainingPage() {
     };
     fetchCourses();
   }, []);
+
+  const openModal = (course: TrainingCourse) => {
+    setSelectedCourse(course);
+    setIsModalOpen(true);
+    setIsSuccess(false);
+    setFormData({ name: '', email: '', message: '' });
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSubmitting(true);
+    
+    try {
+      const { error: insertError } = await supabase
+        .from('solicitudes_formacion')
+        .insert([{
+          course_id: selectedCourse?.id,
+          course_title: selectedCourse?.title,
+          user_name: formData.name,
+          user_email: formData.email,
+          description: formData.message,
+          created_at: new Date().toISOString()
+        }]);
+
+      if (insertError) throw insertError;
+
+      // Send emails
+      try {
+        const { data: config } = await supabase.from('config').select('admin_email').single();
+        const adminEmail = config?.admin_email || 'pamplona@algoacademy.es';
+
+        await fetch('/api/send-email', {
+          method: 'POST',
+          body: JSON.stringify({
+            to: formData.email,
+            adminEmail: adminEmail,
+            type: `Solicitud de Formación: ${selectedCourse?.title}`,
+            subject: 'Información sobre formación - Aula Web',
+            html: `
+              <div style="font-family: sans-serif; color: #333;">
+                <h1 style="color: #f59e0b;">¡Solicitud recibida!</h1>
+                <p>Hola <strong>${formData.name}</strong>,</p>
+                <p>Gracias por tu interés en nuestro programa de <strong>${selectedCourse?.title}</strong>.</p>
+                <p><strong>Tu consulta:</strong></p>
+                <blockquote style="background: #f3f4f6; padding: 15px; border-left: 4px solid #f59e0b;">
+                  ${formData.message}
+                </blockquote>
+                <p>Te enviaremos los detalles del programa y disponibilidad en breve.</p>
+                <hr />
+                <p style="font-size: 12px; color: #999;">Este es un mensaje automático de Aula Web.</p>
+              </div>
+            `
+          })
+        });
+      } catch (emailErr) {
+        console.error("Non-critical email error:", emailErr);
+      }
+
+      setIsSuccess(true);
+    } catch (err: any) {
+      alert('Error: ' + err.message);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   if (isLoading) return <main className="pt-32 text-center bg-slate-950 min-h-screen"><div className="animate-spin rounded-full h-12 w-12 border-b-2 border-amber-500 mx-auto"></div></main>;
   if (error) return <main className="pt-32 text-center text-red-500 bg-slate-950 min-h-screen"><p>{error}</p></main>;
@@ -78,10 +154,16 @@ export default function TrainingPage() {
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
                 {corporateCourses.map((course) => (
-                  <div key={course.id} className="group bg-slate-900/30 p-10 rounded-[2.5rem] border border-slate-800 hover:border-amber-500/50 transition-all duration-300 hover:-translate-y-2">
+                  <div key={course.id} className="group flex flex-col bg-slate-900/40 p-10 rounded-[2.5rem] border border-slate-800 hover:border-amber-500/50 transition-all duration-300 shadow-xl">
                     <div className="w-16 h-16 bg-amber-500/10 rounded-2xl flex items-center justify-center text-4xl mb-8 group-hover:scale-110 transition-transform">{course.icon}</div>
                     <h3 className="text-2xl font-bold mb-4 group-hover:text-amber-400 transition-colors">{course.title}</h3>
-                    <p className="text-slate-400 leading-relaxed">{course.description}</p>
+                    <p className="text-slate-400 leading-relaxed mb-8 flex-grow">{course.description}</p>
+                    <button 
+                      onClick={() => openModal(course)}
+                      className="w-full bg-slate-800 text-white font-bold py-4 rounded-xl hover:bg-amber-500 hover:text-slate-950 transition-all text-sm"
+                    >
+                      Solicitar Información
+                    </button>
                   </div>
                 ))}
               </div>
@@ -137,6 +219,80 @@ export default function TrainingPage() {
           )}
         </div>
       </section>
+
+      {/* Course Modal */}
+      {isModalOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md animate-in fade-in" onClick={() => setIsModalOpen(false)}>
+          <div className="relative w-full max-w-xl bg-slate-900 border border-slate-800 rounded-[3rem] p-10 lg:p-14 shadow-2xl" onClick={e => e.stopPropagation()}>
+            <button className="absolute top-8 right-8 text-slate-500 hover:text-white text-3xl" onClick={() => setIsModalOpen(false)}>&times;</button>
+            
+            {!isSuccess ? (
+              <>
+                <div className="text-5xl mb-6">{selectedCourse?.icon}</div>
+                <h2 className="text-3xl font-black mb-4">Información sobre <span className="text-amber-500">{selectedCourse?.title}</span></h2>
+                <p className="text-slate-400 mb-10">Solicita los detalles del programa para tu empresa o equipo.</p>
+                
+                <form onSubmit={handleSubmit} className="space-y-6">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-slate-500">Nombre</label>
+                      <input 
+                        type="text" 
+                        required 
+                        className="w-full bg-slate-950 border border-slate-800 rounded-2xl p-4 text-white focus:border-amber-500 outline-none"
+                        value={formData.name}
+                        onChange={e => setFormData({...formData, name: e.target.value})}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-slate-500">Email</label>
+                      <input 
+                        type="email" 
+                        required 
+                        className="w-full bg-slate-950 border border-slate-800 rounded-2xl p-4 text-white focus:border-amber-500 outline-none"
+                        value={formData.email}
+                        onChange={e => setFormData({...formData, email: e.target.value})}
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-500">¿Qué te gustaría saber?</label>
+                    <textarea 
+                      required 
+                      rows={4}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-2xl p-4 text-white focus:border-amber-500 outline-none resize-none"
+                      placeholder="Ej: Me gustaría saber el precio para un grupo de 10 personas y si es posible hacerlo online..."
+                      value={formData.message}
+                      onChange={e => setFormData({...formData, message: e.target.value})}
+                    />
+                  </div>
+                  <button 
+                    type="submit" 
+                    disabled={isSubmitting}
+                    className="w-full bg-amber-500 text-slate-950 font-black py-5 rounded-2xl hover:bg-amber-400 transition-all shadow-xl shadow-amber-500/20 disabled:opacity-50"
+                  >
+                    {isSubmitting ? 'Enviando...' : 'Enviar Solicitud'}
+                  </button>
+                </form>
+              </>
+            ) : (
+              <div className="text-center py-10">
+                <div className="text-7xl mb-6 animate-bounce">🎓</div>
+                <h3 className="text-3xl font-black mb-4">¡Solicitud Enviada!</h3>
+                <p className="text-slate-400 mb-10 leading-relaxed">
+                  Gracias <span className="text-white font-bold">{formData.name}</span>. Te enviaremos toda la información sobre <span className="text-white font-bold">{selectedCourse?.title}</span> muy pronto.
+                </p>
+                <button 
+                  onClick={() => setIsModalOpen(false)}
+                  className="w-full bg-slate-800 text-white font-bold py-4 rounded-2xl hover:bg-slate-700 transition-all"
+                >
+                  Cerrar
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </main>
   );
 }
