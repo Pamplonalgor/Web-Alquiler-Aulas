@@ -20,6 +20,7 @@ export default function BookingModal({ isOpen, onClose, selectedAula }: BookingM
   const [formData, setFormData] = useState({
     name: '',
     email: '',
+    phone: '',
     selectedClassrooms: [] as string[],
     date: new Date().toISOString().split('T')[0],
     shift: 'morning'
@@ -27,14 +28,28 @@ export default function BookingModal({ isOpen, onClose, selectedAula }: BookingM
 
   const [currentMonth, setCurrentMonth] = useState(new Date());
 
-  // Fetch all classrooms
+  // Fetch all classrooms and handle initial shift selection
   useEffect(() => {
     async function fetchClassrooms() {
       const { data, error } = await supabase.from('aulas').select('*');
-      if (data) setClassrooms(data);
+      if (data) {
+        setClassrooms(data);
+        
+        // If a specific aula is selected, ensure the default shift is available
+        if (selectedAula) {
+          const target = data.find(c => c.name === selectedAula);
+          if (target) {
+            if (target.is_available_morning === false && target.is_available_afternoon !== false) {
+              setFormData(prev => ({ ...prev, shift: 'afternoon' }));
+            } else if (target.is_available_morning === false && target.is_available_afternoon === false && target.is_available_full !== false) {
+              setFormData(prev => ({ ...prev, shift: 'full' }));
+            }
+          }
+        }
+      }
     }
     fetchClassrooms();
-  }, []);
+  }, [selectedAula]);
 
   // Fetch reservations for the selected date/shift and for the current month view
   useEffect(() => {
@@ -70,8 +85,7 @@ export default function BookingModal({ isOpen, onClose, selectedAula }: BookingM
     formData.selectedClassrooms.forEach(id => {
       const classroom = classrooms.find(c => c.id.toString() === id.toString()) || classrooms.find(c => c.name === id);
       if (classroom) {
-        const isC = classroom.name.toLowerCase().includes('aula c');
-        const price = formData.shift === 'full' ? (isC ? 110 : 80) : (isC ? 70 : 50);
+        const price = formData.shift === 'full' ? (classroom.price_full || 80) : (classroom.price_half || 50);
         total += price;
         summaries.push(classroom.name);
       }
@@ -100,13 +114,13 @@ export default function BookingModal({ isOpen, onClose, selectedAula }: BookingM
     try {
       const reservations = formData.selectedClassrooms.map(id => {
         const classroom = classrooms.find(c => c.id.toString() === id.toString()) || classrooms.find(c => c.name === id);
-        const isC = classroom?.name.toLowerCase().includes('aula c');
-        const price = formData.shift === 'full' ? (isC ? 110 : 80) : (isC ? 70 : 50);
+        const price = formData.shift === 'full' ? (classroom?.price_full || 80) : (classroom?.price_half || 50);
         
         return {
           classroom_name: classroom?.name || id,
           user_name: formData.name,
           user_email: formData.email,
+          user_phone: formData.phone,
           date: formData.date,
           shift: formData.shift,
           total_price: price
@@ -115,6 +129,38 @@ export default function BookingModal({ isOpen, onClose, selectedAula }: BookingM
 
       const { error: insertError } = await supabase.from('reservas').insert(reservations);
       if (insertError) throw insertError;
+
+      // Send emails
+      try {
+        const { data: config } = await supabase.from('config').select('admin_email').single();
+        const adminEmail = config?.admin_email || 'pamplona@algoacademy.es';
+
+        await fetch('/api/send-email', {
+          method: 'POST',
+          body: JSON.stringify({
+            to: formData.email,
+            adminEmail: adminEmail,
+            type: 'Reserva de Aula',
+            subject: 'Confirmación de tu reserva - Aula Web',
+            html: `
+              <div style="font-family: sans-serif; color: #333;">
+                <h1 style="color: #f59e0b;">¡Reserva recibida!</h1>
+                <p>Hola <strong>${formData.name}</strong>,</p>
+                <p>Hemos recibido tu solicitud de reserva para:</p>
+                <ul>
+                  ${reservations.map(r => `<li>${r.classroom_name} - ${r.date} (${r.shift === 'morning' ? 'Mañana' : r.shift === 'afternoon' ? 'Tarde' : 'Completo'})</li>`).join('')}
+                </ul>
+                <p><strong>Teléfono de contacto:</strong> ${formData.phone}</p>
+                <p><strong>Total estimado:</strong> ${priceCalculation.total}</p>
+                <p>Nos pondremos en contacto contigo muy pronto.</p>
+              </div>
+            `
+          })
+        });
+      } catch (emailErr) {
+        console.error("Non-critical email error:", emailErr);
+      }
+
       setIsSuccess(true);
     } catch (err: any) {
       setError(`Error: ${err.message || 'No se pudo guardar la reserva. Verifica la tabla "reservas" en Supabase.'}`);
@@ -172,18 +218,33 @@ export default function BookingModal({ isOpen, onClose, selectedAula }: BookingM
             <div className="space-y-4">
                <label className="text-xs font-bold uppercase tracking-widest text-slate-500">Turno</label>
                <div className="grid grid-cols-3 gap-3">
-                 {['morning', 'afternoon', 'full'].map(t => (
-                   <button 
-                    key={t}
-                    type="button"
-                    onClick={() => setFormData(prev => ({ ...prev, shift: t }))}
-                    className={`py-3 rounded-2xl font-bold text-xs transition-all border ${
-                      formData.shift === t ? 'bg-amber-500/10 border-amber-500 text-amber-500' : 'bg-slate-950 border-slate-800 text-slate-500 hover:border-slate-700'
-                    }`}
-                   >
-                     {t === 'morning' ? 'Mañana' : t === 'afternoon' ? 'Tarde' : 'Completo'}
-                   </button>
-                 ))}
+                 {['morning', 'afternoon', 'full'].map(t => {
+                   // Check if ANY of the selected classrooms or the pre-selected one block this shift
+                   const targetClassroom = selectedAula ? classrooms.find(c => c.name === selectedAula) : null;
+                   
+                   let isShiftDisabled = false;
+                   if (targetClassroom) {
+                     if (t === 'morning' && targetClassroom.is_available_morning === false) isShiftDisabled = true;
+                     if (t === 'afternoon' && targetClassroom.is_available_afternoon === false) isShiftDisabled = true;
+                     if (t === 'full' && targetClassroom.is_available_full === false) isShiftDisabled = true;
+                   }
+
+                   return (
+                     <button 
+                      key={t}
+                      type="button"
+                      disabled={isShiftDisabled}
+                      onClick={() => setFormData(prev => ({ ...prev, shift: t }))}
+                      className={`py-3 rounded-2xl font-bold text-xs transition-all border ${
+                        formData.shift === t ? 'bg-amber-500/10 border-amber-500 text-amber-500' : 
+                        isShiftDisabled ? 'bg-slate-950 border-slate-900 text-slate-700 opacity-30 cursor-not-allowed' :
+                        'bg-slate-950 border-slate-800 text-slate-500 hover:border-slate-700'
+                      }`}
+                     >
+                       {t === 'morning' ? 'Mañana' : t === 'afternoon' ? 'Tarde' : 'Completo'}
+                     </button>
+                   );
+                 })}
                </div>
             </div>
           </div>
@@ -196,10 +257,19 @@ export default function BookingModal({ isOpen, onClose, selectedAula }: BookingM
             {classrooms.map(c => {
               const isBusy = existingReservations.some(r => r.classroom_name === c.name);
               const isSelected = formData.selectedClassrooms.includes(c.id.toString());
+              
+              // New availability check
+              const isAvailableForShift = 
+                formData.shift === 'morning' ? c.is_available_morning !== false :
+                formData.shift === 'afternoon' ? c.is_available_afternoon !== false :
+                formData.shift === 'full' ? c.is_available_full !== false : true;
+
+              const isDisabled = isBusy || !isAvailableForShift;
+
               return (
                 <button 
                   key={c.id}
-                  disabled={isBusy}
+                  disabled={isDisabled}
                   onClick={() => {
                     setFormData(prev => ({
                       ...prev,
@@ -207,10 +277,13 @@ export default function BookingModal({ isOpen, onClose, selectedAula }: BookingM
                     }));
                   }}
                   className={`w-full flex justify-between items-center p-4 rounded-2xl border transition-all ${
-                    isBusy ? 'opacity-20 grayscale border-slate-800' : isSelected ? 'bg-amber-500 border-amber-500 text-slate-950 font-bold' : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                    isDisabled ? 'opacity-20 grayscale border-slate-800 cursor-not-allowed' : isSelected ? 'bg-amber-500 border-amber-500 text-slate-950 font-bold' : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
                   }`}
                 >
-                  <span className="text-sm">{c.name}</span>
+                  <div className="flex flex-col items-start">
+                    <span className="text-sm">{c.name}</span>
+                    {!isAvailableForShift && <span className="text-[10px] text-red-500 font-bold">No disp. este turno</span>}
+                  </div>
                   <span className="text-[10px] opacity-60">{isBusy ? 'Ocupado' : c.size}</span>
                 </button>
               );
@@ -219,7 +292,10 @@ export default function BookingModal({ isOpen, onClose, selectedAula }: BookingM
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <input type="text" name="name" required placeholder="Tu Nombre" value={formData.name} onChange={handleInputChange} className="w-full bg-slate-950 border border-slate-800 rounded-xl p-4 text-sm text-white focus:border-amber-500 outline-none" />
-            <input type="email" name="email" required placeholder="Tu Email" value={formData.email} onChange={handleInputChange} className="w-full bg-slate-950 border border-slate-800 rounded-xl p-4 text-sm text-white focus:border-amber-500 outline-none" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <input type="email" name="email" required placeholder="Tu Email" value={formData.email} onChange={handleInputChange} className="w-full bg-slate-950 border border-slate-800 rounded-xl p-4 text-sm text-white focus:border-amber-500 outline-none" />
+              <input type="tel" name="phone" required placeholder="Tu Teléfono" value={formData.phone} onChange={(e) => setFormData({...formData, phone: e.target.value})} className="w-full bg-slate-950 border border-slate-800 rounded-xl p-4 text-sm text-white focus:border-amber-500 outline-none" />
+            </div>
             
             <div className="bg-amber-500/10 p-5 rounded-2xl border border-amber-500/20 text-center">
               <div className="text-[10px] uppercase font-black text-amber-500/50 tracking-widest mb-1">Total a pagar</div>

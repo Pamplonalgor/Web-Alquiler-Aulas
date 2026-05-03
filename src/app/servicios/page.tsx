@@ -36,7 +36,6 @@ export default function ServicesPage() {
     };
     fetchServices();
   }, []);
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
@@ -54,9 +53,42 @@ export default function ServicesPage() {
         }]);
 
       if (insertError) throw insertError;
+
+      // Send emails
+      try {
+        const { data: config } = await supabase.from('config').select('admin_email').single();
+        const adminEmail = config?.admin_email || 'pamplona@algoacademy.es';
+
+        await fetch('/api/send-email', {
+          method: 'POST',
+          body: JSON.stringify({
+            to: formData.email,
+            adminEmail: adminEmail,
+            type: `Solicitud de Servicio: ${selectedService?.title}`,
+            subject: 'Recibida tu solicitud de información - Aula Web',
+            html: `
+              <div style="font-family: sans-serif; color: #333;">
+                <h1 style="color: #f59e0b;">¡Solicitud recibida!</h1>
+                <p>Hola <strong>${formData.name}</strong>,</p>
+                <p>Gracias por interesarte en nuestro servicio de <strong>${selectedService?.title}</strong>.</p>
+                <p><strong>Tu mensaje:</strong></p>
+                <blockquote style="background: #f3f4f6; padding: 15px; border-left: 4px solid #f59e0b;">
+                  ${formData.message}
+                </blockquote>
+                <p>Nuestro equipo revisará tu solicitud y te contactará en menos de 24 horas.</p>
+                <hr />
+                <p style="font-size: 12px; color: #999;">Este es un mensaje automático de Aula Web.</p>
+              </div>
+            `
+          })
+        });
+      } catch (emailErr) {
+        console.error("Non-critical email error:", emailErr);
+      }
+
       setIsSuccess(true);
     } catch (err: any) {
-      alert('Error al enviar la solicitud: ' + err.message + '\nAsegúrate de crear la tabla "solicitudes_servicios" en Supabase.');
+      alert('Error al enviar la solicitud: ' + err.message);
     } finally {
       setIsSubmitting(false);
     }
