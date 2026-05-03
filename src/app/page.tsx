@@ -49,20 +49,6 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Stats/Quick Info */}
-      <section className="relative z-10 -mt-20 max-w-7xl mx-auto px-6 grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-8">
-        {[
-          { label: 'Aulas Disponibles', value: '12+' },
-          { label: 'Clientes Satisfechos', value: '500+' },
-          { label: 'Eventos Realizados', value: '2.5k' },
-          { label: 'Soporte Técnico', value: '24/7' }
-        ].map((stat) => (
-          <div key={stat.label} className="bg-slate-900/80 backdrop-blur-2xl p-8 rounded-3xl border border-white/5 text-center">
-            <div className="text-4xl font-black text-amber-500 mb-2">{stat.value}</div>
-            <div className="text-xs uppercase tracking-widest text-slate-500 font-bold">{stat.label}</div>
-          </div>
-        ))}
-      </section>
 
       {/* Main Features */}
       <section className="max-w-7xl mx-auto px-6 py-40">
